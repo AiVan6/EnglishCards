@@ -1,0 +1,209 @@
+/* Colors come from the Telegram theme (--tg-theme-*), with fallbacks for a regular browser. */
+:root {
+  --bg: var(--tg-theme-secondary-bg-color, #f1f2f6);
+  --surface: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, #ffffff));
+  --text: var(--tg-theme-text-color, #141821);
+  --hint: var(--tg-theme-hint-color, #8a8f9c);
+  --accent: var(--tg-theme-button-color, #2f80ed);
+  --accent-text: var(--tg-theme-button-text-color, #ffffff);
+  --link: var(--tg-theme-link-color, #2f80ed);
+  --danger: var(--tg-theme-destructive-text-color, #e5484d);
+  --separator: var(--tg-theme-section-separator-color, rgba(120, 128, 140, 0.18));
+  --success: #2fb36d;
+  --success-soft: rgba(47, 179, 109, 0.14);
+  --danger-soft: rgba(229, 72, 77, 0.12);
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --shadow: 0 6px 24px rgba(20, 24, 33, 0.08);
+  --radius: 18px;
+  --tabbar-h: 64px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Fallbacks for dark mode outside Telegram (inside Telegram --tg-theme-* win). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: var(--tg-theme-secondary-bg-color, #0f1115);
+    --surface: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, #1a1d24));
+    --text: var(--tg-theme-text-color, #eef0f4);
+    --hint: var(--tg-theme-hint-color, #8b919e);
+    --accent: var(--tg-theme-button-color, #4c9bff);
+    --link: var(--tg-theme-link-color, #4c9bff);
+    --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    color-scheme: dark;
+  }
+}
+:root[data-theme='dark'] {
+  --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  overscroll-behavior: none;
+}
+
+body {
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+  touch-action: manipulation;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+/* Shared building blocks */
+.page {
+  padding: 16px 16px calc(var(--tabbar-h) + var(--safe-bottom) + 24px);
+  max-width: 560px;
+  margin: 0 auto;
+  min-height: 100dvh;
+}
+
+.page-title {
+  font-size: 28px;
+  font-weight: 700;
+  margin: 4px 0 16px;
+  letter-spacing: -0.02em;
+}
+
+.section {
+  background: var(--surface);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.section-title {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hint);
+  margin: 24px 4px 8px;
+}
+
+.section-note {
+  font-size: 13px;
+  color: var(--hint);
+  margin: 8px 4px 0;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 20px;
+  border-radius: 14px;
+  font-weight: 600;
+  font-size: 16px;
+  transition:
+    transform 0.12s ease,
+    opacity 0.15s ease;
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btn:disabled {
+  opacity: 0.5;
+}
+.btn-primary {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.btn-secondary {
+  background: var(--accent-soft);
+  color: var(--link);
+}
+.btn-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.btn-block {
+  width: 100%;
+}
+
+.field {
+  display: block;
+  margin-bottom: 14px;
+}
+.field-label {
+  display: block;
+  font-size: 13px;
+  color: var(--hint);
+  margin: 0 4px 6px;
+}
+.input {
+  width: 100%;
+  min-height: 50px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1.5px solid transparent;
+  background: var(--bg);
+  outline: none;
+  font-size: 17px;
+  transition: border-color 0.15s ease;
+}
+.input:focus {
+  border-color: var(--accent);
+}
+
+.empty {
+  text-align: center;
+  padding: 48px 24px;
+  color: var(--hint);
+}
+.empty-icon {
+  font-size: 48px;
+  margin-bottom: 12px;
+}
+.empty-title {
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

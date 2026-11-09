@@ -1,0 +1,56 @@
+name: englishcards
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-englishcards}
+      POSTGRES_USER: ${POSTGRES_USER:-englishcards}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-englishcards}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-englishcards}:${POSTGRES_PASSWORD:-englishcards}@db:5432/${POSTGRES_DB:-englishcards}?sslmode=disable
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      WEBAPP_URL: ${WEBAPP_URL:-}
+      TELEGRAM_API_URL: ${TELEGRAM_API_URL:-}
+      APP_ENV: ${APP_ENV:-production}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      # Used by the Vite dev server (npm run dev) to proxy /api.
+      - "127.0.0.1:${BACKEND_PORT:-8090}:8080"
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:80"
+
+  # Optional HTTPS tunnel for testing inside Telegram without a domain:
+  #   docker compose --profile tunnel up -d
+  #   docker compose logs tunnel | grep trycloudflare.com
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate --url http://frontend:80
+    depends_on:
+      - frontend
+
+volumes:
+  pgdata:
