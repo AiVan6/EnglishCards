@@ -1,0 +1,7 @@
+# HTTPS reverse proxy for the server deployment.
+# The domain comes from DOMAIN in .env; Caddy obtains and renews
+# a Let's Encrypt certificate automatically (ports 80 and 443 must be reachable).
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy frontend:80
+}

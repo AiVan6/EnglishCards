@@ -42,6 +42,25 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:80"
 
+  # HTTPS on your own domain (server deployment). Enable it with
+  # COMPOSE_PROFILES=https and DOMAIN=your.domain in .env.
+  caddy:
+    image: caddy:2.8-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+
   # Optional HTTPS tunnel for testing inside Telegram without a domain:
   #   docker compose --profile tunnel up -d
   #   docker compose logs tunnel | grep trycloudflare.com
@@ -54,3 +73,5 @@ services:
 
 volumes:
   pgdata:
+  caddy_data:
+  caddy_config:
