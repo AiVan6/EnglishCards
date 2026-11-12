@@ -22,7 +22,10 @@ services:
     build: ./backend
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-englishcards}:${POSTGRES_PASSWORD:-englishcards}@db:5432/${POSTGRES_DB:-englishcards}?sslmode=disable
+      # The password is passed separately so it may contain any characters
+      # (inside the URL symbols like / % @ # would break parsing).
+      DATABASE_URL: postgres://${POSTGRES_USER:-englishcards}@db:5432/${POSTGRES_DB:-englishcards}?sslmode=disable
+      PGPASSWORD: ${POSTGRES_PASSWORD:-englishcards}
       BOT_TOKEN: ${BOT_TOKEN:-}
       WEBAPP_URL: ${WEBAPP_URL:-}
       TELEGRAM_API_URL: ${TELEGRAM_API_URL:-}
