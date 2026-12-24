@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { haptic } from '../telegram'
+import { haptic } from '../haptic'
 
 defineProps<{ disabled?: boolean; label?: string }>()
 const model = defineModel<boolean>({ required: true })

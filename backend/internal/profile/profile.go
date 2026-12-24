@@ -2,10 +2,11 @@ package profile
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,50 +24,16 @@ const (
 	MaxSlotMinutes = 21 * 60
 )
 
-type Store struct {
-	Pool *pgxpool.Pool
-}
-
-// Upsert creates the user on first visit and refreshes the Telegram profile fields.
-func (s *Store) Upsert(ctx context.Context, u auth.TGUser) error {
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	var inserted bool
-	err = tx.QueryRow(ctx, `
-		INSERT INTO users (id, first_name, last_name, username, can_message)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (id) DO UPDATE SET
-			first_name = EXCLUDED.first_name,
-			last_name = EXCLUDED.last_name,
-			username = EXCLUDED.username,
-			can_message = users.can_message OR EXCLUDED.can_message,
-			updated_at = now()
-		WHERE (users.first_name, users.last_name, users.username) IS DISTINCT FROM
-		      (EXCLUDED.first_name, EXCLUDED.last_name, EXCLUDED.username)
-		   OR (EXCLUDED.can_message AND NOT users.can_message)
-		RETURNING (xmax = 0)`,
-		u.ID, u.FirstName, u.LastName, u.Username, u.AllowsWriteToPM,
-	).Scan(&inserted)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // nothing changed
-	}
-	if err != nil {
-		return err
-	}
-	if inserted {
-		for i, m := range DefaultSlots {
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO notification_slots (user_id, slot, time_minutes) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-				u.ID, i+1, m); err != nil {
-				return err
-			}
+// InitUser creates default reminder slots for a newly registered user.
+func InitUser(ctx context.Context, tx pgx.Tx, userID int64) error {
+	for i, m := range DefaultSlots {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO notification_slots (user_id, slot, time_minutes) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+			userID, i+1, m); err != nil {
+			return err
 		}
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 type Slot struct {
@@ -77,16 +44,19 @@ type Slot struct {
 
 type Me struct {
 	User struct {
-		ID        int64  `json:"id"`
-		FirstName string `json:"first_name"`
-		LastName  string `json:"last_name"`
-		Username  string `json:"username"`
+		ID    int64  `json:"id"`
+		Name  string `json:"name"`
+		Login string `json:"login"` // empty for Telegram accounts
+		Email string `json:"email"`
+		// Telegram account (signs in with Telegram); the username may be empty.
+		Telegram         bool   `json:"telegram"`
+		TelegramUsername string `json:"telegram_username"`
 	} `json:"user"`
 	Settings struct {
 		DailyNewLimit int    `json:"daily_new_limit"`
 		NotifyEnabled bool   `json:"notify_enabled"`
 		Timezone      string `json:"timezone"`
-		CanMessage    bool   `json:"can_message"`
+		PushDevices   int    `json:"push_devices"` // devices subscribed to reminders
 	} `json:"settings"`
 	Notifications []Slot `json:"notifications"`
 	Stats         struct {
@@ -100,7 +70,7 @@ type Me struct {
 }
 
 type Handler struct {
-	Store *Store
+	Pool  *pgxpool.Pool
 	Study *study.Service
 }
 
@@ -112,18 +82,25 @@ func (h *Handler) Register(mux *http.ServeMux, wrap func(http.Handler) http.Hand
 
 func (h *Handler) load(ctx context.Context, userID int64) (Me, error) {
 	var me Me
-	var tz *string
-	err := h.Store.Pool.QueryRow(ctx, `
-		SELECT id, first_name, last_name, username, daily_new_limit, notify_enabled, timezone, can_message
+	var tz, login, email *string
+	err := h.Pool.QueryRow(ctx, `
+		SELECT id, name, login, email, telegram_id IS NOT NULL, telegram_username, daily_new_limit, notify_enabled, timezone,
+		       (SELECT count(*) FROM push_subscriptions p WHERE p.user_id = users.id)
 		FROM users WHERE id=$1`, userID,
-	).Scan(&me.User.ID, &me.User.FirstName, &me.User.LastName, &me.User.Username,
-		&me.Settings.DailyNewLimit, &me.Settings.NotifyEnabled, &tz, &me.Settings.CanMessage)
+	).Scan(&me.User.ID, &me.User.Name, &login, &email, &me.User.Telegram, &me.User.TelegramUsername,
+		&me.Settings.DailyNewLimit, &me.Settings.NotifyEnabled, &tz, &me.Settings.PushDevices)
 	if err != nil {
 		return me, err
 	}
 	me.Settings.Timezone = study.LoadLocation(tz).String()
+	if login != nil {
+		me.User.Login = *login
+	}
+	if email != nil {
+		me.User.Email = *email
+	}
 
-	rows, err := h.Store.Pool.Query(ctx,
+	rows, err := h.Pool.Query(ctx,
 		`SELECT slot, time_minutes, enabled FROM notification_slots WHERE user_id=$1 ORDER BY slot`, userID)
 	if err != nil {
 		return me, err
@@ -143,7 +120,7 @@ func (h *Handler) load(ctx context.Context, userID int64) (Me, error) {
 		return me, err
 	}
 
-	err = h.Store.Pool.QueryRow(ctx, `
+	err = h.Pool.QueryRow(ctx, `
 		SELECT count(*),
 		       count(*) FILTER (WHERE learned_at IS NOT NULL),
 		       count(*) FILTER (WHERE included AND learned_at IS NULL),
@@ -165,7 +142,7 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserID(r.Context())
 	// The client reports its timezone; it is stored only until the user picks one.
 	if tz := r.Header.Get("X-Timezone"); tz != "" && validTimezone(tz) {
-		if _, err := h.Store.Pool.Exec(r.Context(),
+		if _, err := h.Pool.Exec(r.Context(),
 			`UPDATE users SET timezone=$2 WHERE id=$1 AND timezone IS NULL`, userID, tz); err != nil {
 			httpx.Internal(w, err)
 			return
@@ -185,6 +162,7 @@ func (h *Handler) respond(w http.ResponseWriter, r *http.Request, userID int64) 
 
 func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		Name          *string `json:"name"`
 		DailyNewLimit *int    `json:"daily_new_limit"`
 		NotifyEnabled *bool   `json:"notify_enabled"`
 		Timezone      *string `json:"timezone"`
@@ -192,6 +170,14 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	if err := httpx.Decode(r, &in); err != nil {
 		httpx.Error(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if in.Name != nil {
+		name := strings.Join(strings.Fields(*in.Name), " ")
+		if name == "" || utf8.RuneCountInString(name) > 60 {
+			httpx.Error(w, http.StatusBadRequest, "Имя — от 1 до 60 символов")
+			return
+		}
+		in.Name = &name
 	}
 	if in.DailyNewLimit != nil && (*in.DailyNewLimit < 1 || *in.DailyNewLimit > 100) {
 		httpx.Error(w, http.StatusBadRequest, "Количество новых слов в день — от 1 до 100")
@@ -202,13 +188,14 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := auth.UserID(r.Context())
-	_, err := h.Store.Pool.Exec(r.Context(), `
+	_, err := h.Pool.Exec(r.Context(), `
 		UPDATE users SET
 			daily_new_limit = COALESCE($2, daily_new_limit),
 			notify_enabled  = COALESCE($3, notify_enabled),
 			timezone        = COALESCE($4, timezone),
+			name            = COALESCE($5, name),
 			updated_at = now()
-		WHERE id = $1`, userID, in.DailyNewLimit, in.NotifyEnabled, in.Timezone)
+		WHERE id = $1`, userID, in.DailyNewLimit, in.NotifyEnabled, in.Timezone, in.Name)
 	if err != nil {
 		httpx.Internal(w, err)
 		return
@@ -245,7 +232,7 @@ func (h *Handler) updateNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.UserID(r.Context())
-	tx, err := h.Store.Pool.Begin(r.Context())
+	tx, err := h.Pool.Begin(r.Context())
 	if err != nil {
 		httpx.Internal(w, err)
 		return

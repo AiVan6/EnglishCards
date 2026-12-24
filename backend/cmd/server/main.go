@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"englishcards/internal/auth"
-	"englishcards/internal/bot"
 	"englishcards/internal/config"
 	"englishcards/internal/db"
 	"englishcards/internal/httpx"
 	"englishcards/internal/profile"
+	"englishcards/internal/push"
+	"englishcards/internal/reminders"
 	"englishcards/internal/study"
 	"englishcards/internal/words"
 )
@@ -36,15 +37,31 @@ func main() {
 		log.Fatalf("migrate: %v", err)
 	}
 
-	users := &profile.Store{Pool: pool}
-	studySvc := &study.Service{Pool: pool}
-	authMW := auth.Middleware{
-		BotToken:  cfg.BotToken,
-		MaxAge:    cfg.InitDataTTL,
-		DevMode:   cfg.DevMode,
-		DevUserID: cfg.DevUserID,
-		Save:      users.Upsert,
+	secret := cfg.AuthSecret
+	if secret == "" {
+		if secret, err = db.Secret(ctx, pool, "auth_secret", auth.GenerateSecret); err != nil {
+			log.Fatalf("auth secret: %v", err)
+		}
 	}
+	keys := auth.NewKeys(secret)
+
+	authSvc := &auth.Service{
+		Pool:       pool,
+		Keys:       keys,
+		AccessTTL:  cfg.AccessTTL,
+		RefreshTTL: cfg.RefreshTTL,
+		InitUser:   profile.InitUser,
+
+		TelegramToken: cfg.BotToken,
+	}
+	authSvc.SetTelegramBotName(cfg.BotUsername)
+	authMW := auth.Middleware{Keys: keys}
+
+	pushSvc := &push.Service{Pool: pool, Subject: cfg.VAPIDSubject, HTTP: &http.Client{Timeout: 15 * time.Second}}
+	if err := pushSvc.LoadKeys(ctx, cfg.VAPIDPublicKey, cfg.VAPIDPrivateKey); err != nil {
+		log.Fatalf("vapid keys: %v", err)
+	}
+	studySvc := &study.Service{Pool: pool}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -54,27 +71,23 @@ func main() {
 		}
 		httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	(&auth.Handler{Svc: authSvc, CookieSecure: cfg.CookieSecure}).Register(mux)
 	(&words.Handler{Pool: pool}).Register(mux, authMW.Wrap)
 	(&study.Handler{Svc: studySvc}).Register(mux, authMW.Wrap)
-	(&profile.Handler{Store: users, Study: studySvc}).Register(mux, authMW.Wrap)
+	(&profile.Handler{Pool: pool, Study: studySvc}).Register(mux, authMW.Wrap)
+	(&push.Handler{Svc: pushSvc}).Register(mux, authMW.Wrap)
 
-	if cfg.BotToken != "" {
-		b := &bot.Bot{
-			API:       bot.NewClient(cfg.BotToken, cfg.TelegramAPI),
-			Pool:      pool,
-			Study:     studySvc,
-			SaveUser:  users.Upsert,
-			WebAppURL: cfg.WebAppURL,
-		}
-		b.Setup(ctx)
-		go b.RunPolling(ctx)
-		go b.RunReminders(ctx)
-		log.Printf("bot started")
-	} else {
-		log.Printf("BOT_TOKEN is empty: bot and reminders are disabled")
+	go authSvc.RunCleanup(ctx)
+	go (&reminders.Scheduler{Pool: pool, Study: studySvc, Push: pushSvc}).Run(ctx)
+
+	switch {
+	case cfg.BotToken == "":
+		log.Printf("BOT_TOKEN is empty: sign-in with Telegram is disabled")
+	case cfg.BotUsername == "":
+		go authSvc.ResolveTelegramBotName(ctx, cfg.TelegramAPI)
 	}
-	if cfg.DevMode {
-		log.Printf("WARNING: APP_ENV=dev — requests without Telegram initData are accepted as user %d", cfg.DevUserID)
+	if !cfg.CookieSecure {
+		log.Printf("WARNING: the refresh cookie is sent over plain http (APP_ENV=dev); use only for local development")
 	}
 
 	srv := &http.Server{

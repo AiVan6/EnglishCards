@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { ApiError } from '../api/client'
-import { haptic } from '../telegram'
+import { haptic } from '../haptic'
 
 const message = ref('')
 const kind = ref<'info' | 'error'>('info')

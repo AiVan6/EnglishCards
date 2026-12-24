@@ -22,19 +22,21 @@ services:
     build: ./backend
     restart: unless-stopped
     environment:
-      # The password is passed separately so it may contain any characters
-      # (inside the URL symbols like / % @ # would break parsing).
       DATABASE_URL: postgres://${POSTGRES_USER:-englishcards}@db:5432/${POSTGRES_DB:-englishcards}?sslmode=disable
       PGPASSWORD: ${POSTGRES_PASSWORD:-englishcards}
-      BOT_TOKEN: ${BOT_TOKEN:-}
-      WEBAPP_URL: ${WEBAPP_URL:-}
-      TELEGRAM_API_URL: ${TELEGRAM_API_URL:-}
       APP_ENV: ${APP_ENV:-production}
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      BOT_USERNAME: ${BOT_USERNAME:-}
+      TELEGRAM_API_URL: ${TELEGRAM_API_URL:-}
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
     depends_on:
       db:
         condition: service_healthy
     ports:
-      # Used by the Vite dev server (npm run dev) to proxy /api.
       - "127.0.0.1:${BACKEND_PORT:-8090}:8080"
 
   frontend:
@@ -45,8 +47,6 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:80"
 
-  # HTTPS on your own domain (server deployment). Enable it with
-  # COMPOSE_PROFILES=https and DOMAIN=your.domain in .env.
   caddy:
     image: caddy:2.8-alpine
     profiles: ["https"]
@@ -64,9 +64,6 @@ services:
     depends_on:
       - frontend
 
-  # Optional HTTPS tunnel for testing inside Telegram without a domain:
-  #   docker compose --profile tunnel up -d
-  #   docker compose logs tunnel | grep trycloudflare.com
   tunnel:
     image: cloudflare/cloudflared:latest
     profiles: ["tunnel"]

@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue'
-import { api } from '../api/client'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { api, authApi } from '../api/client'
 import type { Me, NotificationSlot } from '../api/types'
+import { clearTokens } from '../auth/session'
 import { useMe } from '../composables/useMe'
 import { useToast } from '../composables/useToast'
-import { haptic } from '../telegram'
+import { haptic } from '../haptic'
+import { disablePush, enablePush, isStandalone, pushState, type PushState } from '../push'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
+import BottomSheet from '../components/BottomSheet.vue'
 
 const { me, load } = useMe()
 const toast = useToast()
@@ -24,7 +27,8 @@ const timezones = computed(() => {
   return current && !list.includes(current) ? [current, ...list] : list
 })
 
-const initial = computed(() => (me.value?.user.first_name || '?').slice(0, 1).toUpperCase())
+const displayName = computed(() => me.value?.user.name || 'Без имени')
+const initial = computed(() => (me.value?.user.name || '?').slice(0, 1).toUpperCase())
 
 // Changes are shown immediately; on error the real state is reloaded from the server.
 async function save(request: () => Promise<Me>) {
@@ -78,7 +82,66 @@ function setSlotTime(slot: NotificationSlot, event: Event) {
   saveSlots(me.value!.notifications.map((s) => (s.slot === slot.slot ? { ...s, time } : s)))
 }
 
-onMounted(() => load().catch(toast.error))
+// --- Name
+const nameSheet = ref(false)
+const nameDraft = ref('')
+function editName() {
+  nameDraft.value = me.value?.user.name ?? ''
+  nameSheet.value = true
+}
+async function saveName() {
+  const name = nameDraft.value.trim()
+  if (!name) return
+  nameSheet.value = false
+  await save(() => api.updateSettings({ name }))
+}
+
+// --- Push notifications on this device
+const push = ref<PushState | null>(null)
+const pushBusy = ref(false)
+const isApple = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)
+
+async function togglePush(enabled: boolean) {
+  pushBusy.value = true
+  try {
+    push.value = enabled ? await enablePush() : await disablePush()
+    if (enabled && push.value === 'denied') toast.show('Уведомления запрещены в настройках браузера', 'error')
+    await load()
+  } catch (err) {
+    toast.error(err)
+    push.value = await pushState().catch(() => 'unsupported' as const)
+  } finally {
+    pushBusy.value = false
+  }
+}
+
+async function testPush() {
+  try {
+    await api.pushTest()
+    toast.show('Отправили тестовое уведомление')
+  } catch (err) {
+    toast.error(err)
+  }
+}
+
+// --- Logout
+const loggingOut = ref(false)
+async function logout() {
+  if (!confirm('Выйти из аккаунта на этом устройстве?')) return
+  loggingOut.value = true
+  // Reminders of this account must not keep arriving on this device.
+  await disablePush().catch(() => {})
+  await authApi.logout().catch(() => {})
+  clearTokens()
+  window.location.replace('/login')
+}
+
+onMounted(() => {
+  load().catch(toast.error)
+  pushState()
+    .then((s) => (push.value = s))
+    .catch(() => (push.value = 'unsupported'))
+})
 </script>
 
 <template>
@@ -88,9 +151,14 @@ onMounted(() => load().catch(toast.error))
     <template v-else>
       <header class="profile">
         <div class="avatar">{{ initial }}</div>
-        <div>
-          <div class="name">{{ me.user.first_name }} {{ me.user.last_name }}</div>
-          <div v-if="me.user.username" class="username">@{{ me.user.username }}</div>
+        <div class="who">
+          <button type="button" class="name" @click="editName">
+            {{ displayName }} <span class="edit" aria-label="Изменить имя">✎</span>
+          </button>
+          <div v-if="me.user.login" class="subtitle">@{{ me.user.login }} · {{ me.user.email }}</div>
+          <div v-else-if="me.user.telegram" class="subtitle">
+            Telegram{{ me.user.telegram_username ? ' · @' + me.user.telegram_username : '' }}
+          </div>
         </div>
       </header>
 
@@ -133,6 +201,25 @@ onMounted(() => load().catch(toast.error))
       <h2 class="section-title">Напоминания</h2>
       <div class="section">
         <div class="row">
+          <div>
+            <div>Уведомления на этом устройстве</div>
+            <div v-if="push === 'on'" class="hint">Включены</div>
+            <div v-else-if="push === 'denied'" class="hint warn">Запрещены в настройках браузера</div>
+            <div v-else-if="push === 'needs-install'" class="hint">Нужно установить приложение</div>
+            <div v-else-if="push === 'unsupported'" class="hint">Браузер не поддерживает уведомления</div>
+          </div>
+          <ToggleSwitch
+            v-if="push === 'on' || push === 'off'"
+            :model-value="push === 'on'"
+            :disabled="pushBusy"
+            label="Уведомления на этом устройстве"
+            @update:model-value="togglePush"
+          />
+        </div>
+        <button v-if="push === 'on'" type="button" class="row link-row test" @click="testPush">
+          Отправить тестовое уведомление
+        </button>
+        <div class="row">
           <div>Присылать напоминания</div>
           <ToggleSwitch :model-value="me.settings.notify_enabled" label="Присылать напоминания" @update:model-value="setNotify" />
         </div>
@@ -161,12 +248,30 @@ onMounted(() => load().catch(toast.error))
           </select>
         </label>
       </div>
-      <p v-if="me.settings.notify_enabled && !me.settings.can_message" class="section-note warn">
-        Чтобы бот мог присылать напоминания, откройте чат с ботом и нажмите «Старт» (/start).
+      <p v-if="push === 'needs-install'" class="section-note">
+        На iPhone уведомления работают только у установленного приложения: нажмите «Поделиться»
+        <span aria-hidden="true">⎋</span> → «На экран «Домой»», откройте приложение с экрана «Домой» и включите уведомления здесь.
+      </p>
+      <p v-else-if="push === 'denied'" class="section-note warn">
+        Разрешите уведомления для этого сайта в настройках {{ isApple && isStandalone ? 'iPhone (Настройки → Уведомления)' : 'браузера' }}.
+      </p>
+      <p v-else-if="me.settings.notify_enabled && me.settings.push_devices === 0" class="section-note warn">
+        Напоминания включены, но ни на одном устройстве не разрешены уведомления.
       </p>
       <p v-else class="section-note">
         Напоминания приходят с 09:00 до 21:00 по вашему времени и только если есть слова для повторения.
       </p>
+
+      <div class="section logout-section">
+        <button type="button" class="row logout" :disabled="loggingOut" @click="logout">Выйти из аккаунта</button>
+      </div>
+
+      <BottomSheet :open="nameSheet" title="Ваше имя" @close="nameSheet = false">
+        <form class="name-form" @submit.prevent="saveName">
+          <input v-model="nameDraft" class="input" type="text" autocomplete="given-name" maxlength="60" placeholder="Имя" />
+          <button type="submit" class="btn btn-primary btn-block" :disabled="!nameDraft.trim()">Сохранить</button>
+        </form>
+      </BottomSheet>
     </template>
   </main>
 </template>
@@ -190,12 +295,45 @@ onMounted(() => load().catch(toast.error))
   background: var(--accent);
   color: var(--accent-text);
 }
+.who {
+  min-width: 0;
+}
 .name {
   font-size: 22px;
   font-weight: 700;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
-.username {
+.edit {
+  font-size: 16px;
   color: var(--hint);
+  font-weight: 400;
+}
+.subtitle {
+  overflow-wrap: anywhere;
+  color: var(--hint);
+}
+.test {
+  width: 100%;
+  color: var(--link);
+  justify-content: flex-start;
+}
+.logout-section {
+  margin-top: 24px;
+}
+.logout {
+  width: 100%;
+  justify-content: center;
+  color: var(--danger);
+  font-weight: 500;
+}
+.logout:active {
+  background: var(--bg);
+}
+.name-form {
+  display: grid;
+  gap: 14px;
+  padding-bottom: 8px;
 }
 .stats {
   display: grid;

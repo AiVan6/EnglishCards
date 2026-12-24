@@ -85,3 +85,18 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	return nil
 }
+
+// Secret returns a persistent server secret, generating and storing it on first use.
+// Concurrent starts are safe: only the first inserted value wins.
+func Secret(ctx context.Context, pool *pgxpool.Pool, name string, generate func() (string, error)) (string, error) {
+	v, err := generate()
+	if err != nil {
+		return "", err
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO app_secrets (name, value) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING`, name, v); err != nil {
+		return "", err
+	}
+	err = pool.QueryRow(ctx, `SELECT value FROM app_secrets WHERE name=$1`, name).Scan(&v)
+	return v, err
+}

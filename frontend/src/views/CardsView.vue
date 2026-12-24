@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api/client'
 import type { NextCard, StudyMode } from '../api/types'
 import { useToast } from '../composables/useToast'
-import { haptic } from '../telegram'
+import { haptic } from '../haptic'
 import StudyCard from '../components/StudyCard.vue'
 
 const MODE_KEY = 'study-mode'

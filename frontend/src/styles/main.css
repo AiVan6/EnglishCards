@@ -1,14 +1,14 @@
-/* Colors come from the Telegram theme (--tg-theme-*), with fallbacks for a regular browser. */
+/* Design tokens. Light theme by default, dark theme follows the system setting. */
 :root {
-  --bg: var(--tg-theme-secondary-bg-color, #f1f2f6);
-  --surface: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, #ffffff));
-  --text: var(--tg-theme-text-color, #141821);
-  --hint: var(--tg-theme-hint-color, #8a8f9c);
-  --accent: var(--tg-theme-button-color, #2f80ed);
-  --accent-text: var(--tg-theme-button-text-color, #ffffff);
-  --link: var(--tg-theme-link-color, #2f80ed);
-  --danger: var(--tg-theme-destructive-text-color, #e5484d);
-  --separator: var(--tg-theme-section-separator-color, rgba(120, 128, 140, 0.18));
+  --bg: #f1f2f6;
+  --surface: #ffffff;
+  --text: #141821;
+  --hint: #8a8f9c;
+  --accent: #2f80ed;
+  --accent-text: #ffffff;
+  --link: #2f80ed;
+  --danger: #e5484d;
+  --separator: rgba(120, 128, 140, 0.18);
   --success: #2fb36d;
   --success-soft: rgba(47, 179, 109, 0.14);
   --danger-soft: rgba(229, 72, 77, 0.12);
@@ -16,6 +16,7 @@
   --shadow: 0 6px 24px rgba(20, 24, 33, 0.08);
   --radius: 18px;
   --tabbar-h: 64px;
+  --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 
   color-scheme: light;
@@ -24,22 +25,17 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Fallbacks for dark mode outside Telegram (inside Telegram --tg-theme-* win). */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --bg: var(--tg-theme-secondary-bg-color, #0f1115);
-    --surface: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, #1a1d24));
-    --text: var(--tg-theme-text-color, #eef0f4);
-    --hint: var(--tg-theme-hint-color, #8b919e);
-    --accent: var(--tg-theme-button-color, #4c9bff);
-    --link: var(--tg-theme-link-color, #4c9bff);
+  :root {
+    --bg: #0f1115;
+    --surface: #1a1d24;
+    --text: #eef0f4;
+    --hint: #8b919e;
+    --accent: #4c9bff;
+    --link: #4c9bff;
     --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
     color-scheme: dark;
   }
-}
-:root[data-theme='dark'] {
-  --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
-  color-scheme: dark;
 }
 
 * {
@@ -80,7 +76,7 @@ button:disabled {
 
 /* Shared building blocks */
 .page {
-  padding: 16px 16px calc(var(--tabbar-h) + var(--safe-bottom) + 24px);
+  padding: calc(var(--safe-top) + 16px) 16px calc(var(--tabbar-h) + var(--safe-bottom) + 24px);
   max-width: 560px;
   margin: 0 auto;
   min-height: 100dvh;

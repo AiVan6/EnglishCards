@@ -1,21 +1,16 @@
 <script setup lang="ts">
 import { onBeforeUnmount, watch } from 'vue'
-import { useBackButton } from '../telegram'
 
 const props = defineProps<{ open: boolean; title: string }>()
 const emit = defineEmits<{ close: [] }>()
 
-let releaseBack: (() => void) | null = null
 watch(
   () => props.open,
   (open) => {
-    releaseBack?.()
-    releaseBack = open ? useBackButton(() => emit('close')) : null
     document.body.style.overflow = open ? 'hidden' : ''
   },
 )
 onBeforeUnmount(() => {
-  releaseBack?.()
   document.body.style.overflow = ''
 })
 </script>

@@ -1,14 +1,25 @@
-package bot
+// Package reminders sends study reminders at the times the user configured.
+package reminders
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"englishcards/internal/push"
 	"englishcards/internal/study"
 )
+
+type Scheduler struct {
+	Pool  *pgxpool.Pool
+	Study *study.Service
+	Push  *push.Service
+}
 
 // FireWindow: a reminder may still be sent this long after its time
 // (covers restarts and short downtime).
@@ -39,15 +50,20 @@ var slotGreetings = map[int]string{
 	5: "Перед сном — короткое повторение 🌙",
 }
 
-func reminderText(slot int, sum study.Summary) string {
-	lines := []string{slotGreetings[slot], ""}
+func reminderMessage(slot int, sum study.Summary) push.Message {
+	var lines []string
 	if sum.DueNow > 0 {
 		lines = append(lines, fmt.Sprintf("К повторению: %d %s.", sum.DueNow, plural(sum.DueNow, "слово", "слова", "слов")))
 	}
 	if sum.NewLeft > 0 {
 		lines = append(lines, fmt.Sprintf("Новых на сегодня: %d.", sum.NewLeft))
 	}
-	return strings.Join(lines, "\n")
+	return push.Message{
+		Title: slotGreetings[slot],
+		Body:  strings.Join(lines, "\n"),
+		URL:   "/cards",
+		Tag:   "reminder", // a new reminder replaces an unread one
+	}
 }
 
 func plural(n int, one, few, many string) string {
@@ -64,8 +80,8 @@ func plural(n int, one, few, many string) string {
 	return many
 }
 
-// RunReminders checks every minute which users should get a reminder.
-func (b *Bot) RunReminders(ctx context.Context) {
+// Run checks every minute which users should get a reminder.
+func (b *Scheduler) Run(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
@@ -85,11 +101,12 @@ type candidate struct {
 	slots []slotCfg
 }
 
-func (b *Bot) sendDueReminders(ctx context.Context, now time.Time) error {
+func (b *Scheduler) sendDueReminders(ctx context.Context, now time.Time) error {
 	rows, err := b.Pool.Query(ctx, `
 		SELECT u.id, u.timezone, s.slot, s.time_minutes
 		FROM users u JOIN notification_slots s ON s.user_id = u.id
-		WHERE u.notify_enabled AND u.can_message AND s.enabled`)
+		WHERE u.notify_enabled AND s.enabled
+		  AND EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.user_id = u.id)`)
 	if err != nil {
 		return err
 	}
@@ -130,7 +147,7 @@ func (b *Bot) sendDueReminders(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-func (b *Bot) remind(ctx context.Context, userID int64, slot int, local, now time.Time) error {
+func (b *Scheduler) remind(ctx context.Context, userID int64, slot int, local, now time.Time) error {
 	localDate := local.Format("2006-01-02")
 	var sent bool
 	if err := b.Pool.QueryRow(ctx,
@@ -155,13 +172,10 @@ func (b *Bot) remind(ctx context.Context, userID int64, slot int, local, now tim
 		return err
 	}
 
-	err = b.API.SendMessage(ctx, userID, reminderText(slot, sum), b.keyboard("Повторить слова"))
+	err = b.Push.SendToUser(ctx, userID, reminderMessage(slot, sum))
 	switch {
-	case err == nil:
+	case err == nil, errors.Is(err, push.ErrNoDevices):
 		return nil
-	case IsForbidden(err):
-		_, dbErr := b.Pool.Exec(ctx, `UPDATE users SET can_message=false WHERE id=$1`, userID)
-		return dbErr
 	default:
 		// Transient failure: release the claim so the next tick retries within the window.
 		_, _ = b.Pool.Exec(ctx, `DELETE FROM notification_log WHERE user_id=$1 AND local_date=$2 AND slot=$3`,

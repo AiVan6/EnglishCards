@@ -5,8 +5,8 @@ import TabBar from './components/TabBar.vue'
 import AppToast from './components/AppToast.vue'
 
 const route = useRoute()
-// Sub-screens (like word selection) use Telegram's back button instead of the tab bar.
-const showTabs = computed(() => route.path.split('/').filter(Boolean).length <= 1)
+// Sub-screens (like word selection) have their own back button; the login screen has no tabs.
+const showTabs = computed(() => !route.meta.public && route.matched.length > 0 && route.path.split('/').filter(Boolean).length <= 1)
 </script>
 
 <template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { haptic } from '../telegram'
+import { haptic } from '../haptic'
 
 const tabs = [
   { to: '/dictionary', label: 'Словарь', icon: 'book' },

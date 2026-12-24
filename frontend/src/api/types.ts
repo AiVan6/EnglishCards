@@ -45,12 +45,12 @@ export interface NotificationSlot {
 }
 
 export interface Me {
-  user: { id: number; first_name: string; last_name: string; username: string }
+  user: { id: number; name: string; login: string; email: string; telegram: boolean; telegram_username: string }
   settings: {
     daily_new_limit: number
     notify_enabled: boolean
     timezone: string
-    can_message: boolean
+    push_devices: number
   }
   notifications: NotificationSlot[]
   stats: {

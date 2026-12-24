@@ -3,7 +3,7 @@ import { nextTick, onMounted, reactive, ref } from 'vue'
 import type { Word } from '../api/types'
 import { useWords } from '../composables/useWords'
 import { useToast } from '../composables/useToast'
-import { haptic } from '../telegram'
+import { haptic } from '../haptic'
 import ToggleSwitch from './ToggleSwitch.vue'
 import SpeakButton from './SpeakButton.vue'
 

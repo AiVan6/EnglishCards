@@ -1,4 +1,4 @@
-package bot
+package reminders
 
 import (
 	"strings"
@@ -49,8 +49,9 @@ func TestSlotUsesUserTimezone(t *testing.T) {
 }
 
 func TestReminderText(t *testing.T) {
-	text := reminderText(1, study.Summary{DueNow: 3, NewLeft: 5})
-	if !strings.Contains(text, "3 слова") || !strings.Contains(text, "Новых на сегодня: 5") {
+	msg := reminderMessage(1, study.Summary{DueNow: 3, NewLeft: 5})
+	text := msg.Body
+	if msg.Title == "" || !strings.Contains(text, "3 слова") || !strings.Contains(text, "Новых на сегодня: 5") {
 		t.Fatalf("unexpected text: %q", text)
 	}
 	for n, want := range map[int]string{1: "слово", 2: "слова", 5: "слов", 11: "слов", 21: "слово", 112: "слов"} {

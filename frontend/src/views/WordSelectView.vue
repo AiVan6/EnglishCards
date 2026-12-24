@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useWords } from '../composables/useWords'
 import { useToast } from '../composables/useToast'
-import { haptic, tg, useBackButton } from '../telegram'
+import { haptic } from '../haptic'
 
 const router = useRouter()
 const { words, loaded, load, setIncluded } = useWords()
@@ -30,14 +30,12 @@ function setAll(included: boolean) {
   setIncluded(ids, included).catch(toast.error)
 }
 
-const releaseBack = useBackButton(() => router.push('/profile'))
-onBeforeUnmount(releaseBack)
 onMounted(() => load().catch(toast.error))
 </script>
 
 <template>
   <main class="page">
-    <button v-if="!tg" type="button" class="back" @click="router.push('/profile')">‹ Назад</button>
+    <button type="button" class="back" @click="router.push('/profile')">‹ Назад</button>
     <h1 class="page-title">Слова для обучения</h1>
     <p class="lead">
       Отмеченные слова участвуют в карточках. Снимите отметку, чтобы временно исключить слово — прогресс по нему сохранится.
